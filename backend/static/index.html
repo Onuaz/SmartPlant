@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SmartPlant · Raspberry Pi</title>
+  <style>
+    :root{color-scheme:dark;font-family:system-ui,-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif}
+    *{box-sizing:border-box}body{background:#0d1b19;color:#eaf5ee;margin:0;padding:24px}
+    .wrap{max-width:1050px;margin:auto}.eyebrow{color:#94cdb1;text-transform:uppercase;font-weight:700;letter-spacing:.14em;font-size:12px}
+    h1{font-size:clamp(32px,5vw,48px);margin:8px 0 6px}p{color:#b9ccc3;line-height:1.5}.sub{margin-bottom:28px}
+    .grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px} .card{background:#142924;border:1px solid #2b483b;border-radius:16px;padding:22px}
+    .wide{grid-column:span 2}.panel{display:flex;gap:12px;align-items:center;flex-wrap:wrap;justify-content:space-between}
+    .big{font-size:55px;font-weight:700;letter-spacing:-.04em;margin:4px 0}.muted{color:#a7bdb1;font-size:14px}
+    .badge{background:#244837;color:#b8f2cb;padding:7px 12px;border-radius:999px;font-size:13px;font-weight:600}
+    label{display:block;color:#cce1d6;margin:8px 0 6px;font-size:14px}
+    input,select{background:#0c1d19;border:1px solid #456454;color:#f0fff5;padding:11px 12px;border-radius:8px;font-size:15px;max-width:100%}
+    input[type=number]{width:96px}input[type=password]{width:220px}
+    button{background:#7cdfa0;color:#10291d;border:0;border-radius:8px;padding:12px 15px;font-size:14px;font-weight:700;cursor:pointer}
+    button.secondary{background:#294c3e;color:#d8fbe4;border:1px solid #4e775e}
+    button:disabled{opacity:.5;cursor:not-allowed}.controls{display:flex;gap:10px;flex-wrap:wrap;align-items:end;margin-top:14px}
+    table{width:100%;border-collapse:collapse;text-align:left;font-size:14px}th,td{padding:10px 6px;border-bottom:1px solid #315040}
+    .error{color:#ffb6b1}.hidden{display:none}#message{min-height:25px;margin:13px 0}a{color:#abf0bf}
+    @media(max-width:700px){.grid{grid-template-columns:1fr}.wide{grid-column:span 1}body{padding:14px}}
+  </style>
+</head>
+<body><div class="wrap">
+  <div class="eyebrow">Raspberry Pi · SmartPlant</div><h1>Grow with confidence.</h1>
+  <p class="sub">Monitor moisture, manage your plants, and record safe watering actions.</p>
+  <div class="card" id="loginPanel"><b>Sign in</b><div class="controls">
+    <label>Username<br><input id="username" value="admin" autocomplete="username"></label>
+    <label>Password<br><input id="password" type="password" autocomplete="current-password"></label>
+    <button onclick="login()">Connect</button></div><p class="muted">Local-network prototype. Use a password set on the Raspberry Pi.</p>
+  </div>
+  <div id="appPanel" class="hidden">
+    <div id="message" aria-live="polite"></div>
+    <div class="grid">
+      <div class="card"><div class="panel"><b>Current moisture</b><span id="mode" class="badge">DEMO</span></div>
+        <div class="big"><span id="moisture">—</span>%</div><span class="muted" id="condition">Awaiting measurement</span>
+        <div class="controls"><label>Plant<br><select id="plant" onchange="refresh()"></select></label><button class="secondary" onclick="refresh()">Refresh</button></div>
+      </div>
+      <div class="card"><div class="panel"><b>Watering controls</b><span class="badge" id="autostatus">AUTO OFF</span></div>
+        <p id="safety">Manual watering runs in demonstration mode until verified hardware is enabled.</p>
+        <div class="controls"><button onclick="water()">Water plant</button><button class="secondary" onclick="autoCheck()">Check auto watering</button></div>
+        <div class="controls"><label>Low-moisture threshold (%)<br><input id="threshold" type="number" min="0" max="100"></label>
+          <label><span>Automation</span><br><select id="auto"><option value="false">Off</option><option value="true">On</option></select></label>
+          <button class="secondary" onclick="saveSettings()">Save settings</button></div>
+      </div>
+      <div class="card wide"><div class="panel"><b>Simulate a moisture reading</b><span class="muted">For tests until the sensor is connected</span></div>
+        <div class="controls"><label>Moisture (%)<br><input id="simvalue" type="number" min="0" max="100" value="20"></label>
+          <button class="secondary" onclick="simulate()">Apply simulated reading</button></div>
+      </div>
+      <div class="card wide"><div class="panel"><b>Watering history</b><button class="secondary" onclick="refresh()">Reload</button></div>
+      <div style="overflow-x:auto"><table><thead><tr><th>Time</th><th>Plant</th><th>Action</th><th>Moisture</th><th>Mode</th></tr></thead><tbody id="events"></tbody></table></div></div>
+    </div><p class="muted">The existing Flutter app can use these same <code>/api/*</code> endpoints. Data is stored in SQLite on the Pi.</p>
+  </div>
+</div><script>
+  let token=sessionStorage.getItem('smartplant_token')||'';let plants=[];
+  function msg(s,bad=false){const el=document.getElementById('message');el.textContent=s;el.className=bad?'error':'';}
+  async function api(path,options={}){
+    const res=await fetch('/api'+path,{...options,headers:{'Content-Type':'application/json',...(token?{Authorization:'Bearer '+token}:{}),...(options.headers||{})}});
+    const data=await res.json();if(!res.ok)throw Error(data.error||'Request failed');return data;
+  }
+  async function login(){try{const data=await api('/login',{method:'POST',body:JSON.stringify({username:document.getElementById('username').value,password:document.getElementById('password').value})});token=data.access_token;sessionStorage.setItem('smartplant_token',token);document.getElementById('password').value='';await refresh();}catch(e){msg(e.message,true)}}
+  async function refresh(){try{
+    plants=await api('/plants');const sel=document.getElementById('plant'),before=sel.value;
+    sel.replaceChildren();for(const p of plants){const o=document.createElement('option');o.value=p.id;o.textContent=p.name+(p.physical?' · device':' · virtual');sel.append(o)}
+    if(plants.some(x=>x.id===before))sel.value=before;const id=sel.value;
+    const [m,h,health]=await Promise.all([api('/moisture?plant_id='+encodeURIComponent(id)),api('/history'),api('/health')]);
+    const p=plants.find(x=>x.id===id);document.getElementById('moisture').textContent=m.moisture;
+    document.getElementById('condition').textContent=(m.status==='dry'?'Soil is below the configured threshold':'Moisture is above the threshold')+' · '+m.timestamp;
+    document.getElementById('mode').textContent=m.simulated?'SIMULATED':'LIVE SENSOR';
+    document.getElementById('autostatus').textContent=p.auto_enabled?'AUTO ON':'AUTO OFF';
+    document.getElementById('auto').value=String(p.auto_enabled);document.getElementById('threshold').value=p.threshold;
+    document.getElementById('safety').textContent=health.pump_enabled&&p.physical?'Hardware pump enabled: use only with verified relay, power and tubing.':'Pump disabled: watering actions are simulated safely.';
+    const body=document.getElementById('events');body.replaceChildren();for(const row of h.slice(0,30)){
+      const tr=document.createElement('tr');for(const value of [row.timestamp,row.plant_id,row.action,row.moisture_after+'%',row.simulated?'Demo':'Hardware']){const td=document.createElement('td');td.textContent=value;tr.append(td)}body.append(tr)}
+    document.getElementById('loginPanel').classList.add('hidden');document.getElementById('appPanel').classList.remove('hidden');msg('Connected to SmartPlant.');
+  }catch(e){msg(e.message,true)}}
+  function selected(){return document.getElementById('plant').value}
+  async function water(){try{const r=await api('/water',{method:'POST',body:JSON.stringify({plant_id:selected()})});await refresh();msg(r.message);}catch(e){msg(e.message,true)}}
+  async function autoCheck(){try{const r=await api('/automation/check',{method:'POST'});await refresh();msg(r.waterings.length?'Automatic watering completed.':'No watering needed (or cooldown active).')}catch(e){msg(e.message,true)}}
+  async function simulate(){try{const n=Number(document.getElementById('simvalue').value);await api('/simulate',{method:'POST',body:JSON.stringify({plant_id:selected(),moisture:n})});await refresh();msg('Simulated reading updated.')}catch(e){msg(e.message,true)}}
+  async function saveSettings(){try{await api('/plants/'+encodeURIComponent(selected()),{method:'PATCH',body:JSON.stringify({threshold:Number(document.getElementById('threshold').value),auto_enabled:document.getElementById('auto').value==='true'})});await refresh();msg('Plant settings saved.')}catch(e){msg(e.message,true)}}
+  if(token)refresh();
+</script></body></html>

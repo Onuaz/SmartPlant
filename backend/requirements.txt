@@ -1,0 +1,6 @@
+Flask>=3.1,<4
+flask-cors>=6,<7
+itsdangerous>=2.2,<3
+adafruit-blinka>=10,<11
+adafruit-circuitpython-ads1x15>=3,<4
+gpiozero>=2,<3
